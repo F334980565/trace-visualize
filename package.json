@@ -1,0 +1,13 @@
+{
+  "name": "ci-execution-observability-demo",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local CI execution timeline and resource topology demo",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

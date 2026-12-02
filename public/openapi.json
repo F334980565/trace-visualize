@@ -1,0 +1,1288 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "CI Run Inspector API",
+    "version": "0.1.0",
+    "description": "本地 Demo 以只读方式查询模拟运行、状态和资源关系。时间参数为带时区的 RFC 3339 时间，可带 1 至 3 位秒小数，闰秒不受支持。UTC 用 Z 表示，数字偏移量中的正号应写成 %2B。响应时间统一为 UTC。每个 API 查询参数只能出现一次，未知参数返回 400。GET 路由也接受 HEAD，返回与 GET 相同的状态和响应头，响应体为空。其他方法返回 405，并携带 Allow: GET, HEAD。"
+  },
+  "servers": [
+    {
+      "url": "http://127.0.0.1:4173",
+      "description": "默认本地监听地址"
+    },
+    {
+      "url": "/",
+      "description": "当前服务地址，可用于更改端口后从同一服务加载本规范"
+    }
+  ],
+  "paths": {
+    "/api/runs": {
+      "get": {
+        "operationId": "listRuns",
+        "summary": "列出流水线运行",
+        "description": "返回当前 Demo 的运行列表。此路由没有查询参数。",
+        "responses": {
+          "200": {
+            "description": "流水线运行列表。",
+            "headers": {
+              "Cache-Control": {
+                "description": "查询结果不缓存。",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunList"
+                },
+                "example": {
+                  "runs": [
+                    {
+                      "runId": "run-10826",
+                      "pipelineName": "release-validation",
+                      "repository": "platform/payment-api",
+                      "branch": "main",
+                      "commitSha": "a3f9c2d981be",
+                      "status": "Failed",
+                      "startAt": "2026-12-03T02:00:00.000Z",
+                      "finishedAt": "2026-12-03T02:09:08.000Z",
+                      "endAt": "2026-12-03T02:10:52.000Z",
+                      "description": "Linux VM build and Kubernetes tests"
+                    },
+                    {
+                      "runId": "run-10825",
+                      "pipelineName": "package-verification",
+                      "repository": "platform/payment-api",
+                      "branch": "release/2026.12",
+                      "commitSha": "e4b67191c2dd",
+                      "status": "Succeeded",
+                      "startAt": "2026-12-03T01:34:00.000Z",
+                      "finishedAt": "2026-12-03T01:40:48.000Z",
+                      "endAt": "2026-12-03T01:41:12.000Z",
+                      "description": "Pooled VM lease with runner retry"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        }
+      ],
+      "get": {
+        "operationId": "getRun",
+        "summary": "查询运行详情",
+        "description": "返回一次运行及其全部实体。使用响应中的 entityId 查询特定轨道或事件。",
+        "responses": {
+          "200": {
+            "description": "运行信息及完整实体清单。",
+            "headers": {
+              "Cache-Control": {
+                "description": "查询结果不缓存。",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunDetail"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}/timeline": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        }
+      ],
+      "get": {
+        "operationId": "getTimeline",
+        "summary": "查询状态时间线",
+        "description": "使用半开区间 [from, to)，省略两端时使用运行观测窗口。响应 startAt 和 endAt 是实际交集，范围不相交时返回 400。一个已知实体在窗口没有状态或事件时仍返回该轨道。区间会按窗口裁剪，进入窗口前已经生效的状态可以延续显示，但不会补造状态变更记录。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          },
+          {
+            "$ref": "#/components/parameters/EntityId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "所选窗口的轨道，示例对应指定的 Pod 和时间范围。",
+            "headers": {
+              "Cache-Control": {
+                "description": "查询结果不缓存。",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Timeline"
+                },
+                "example": {
+                  "runId": "run-10826",
+                  "startAt": "2026-12-03T02:04:30.000Z",
+                  "endAt": "2026-12-03T02:04:45.000Z",
+                  "tracks": [
+                    {
+                      "entity": {
+                        "entityId": "pod:ci-ap-east-1:ci-runners:c91f-integration",
+                        "entityType": "Pod",
+                        "displayName": "integration-tests-c91f",
+                        "sourceSystem": "kubernetes",
+                        "attributes": {
+                          "cluster": "ci-ap-east-1",
+                          "namespace": "ci-runners",
+                          "uid": "c91f-integration"
+                        }
+                      },
+                      "slices": [
+                        {
+                          "state": "Pending",
+                          "startAt": "2026-12-03T02:04:30.000Z",
+                          "endAt": "2026-12-03T02:04:45.000Z",
+                          "reason": null,
+                          "open": true
+                        }
+                      ],
+                      "events": [
+                        {
+                          "eventId": "event-10",
+                          "eventType": "FailedScheduling",
+                          "timestamp": "2026-12-03T02:04:38.000Z",
+                          "ingestedAt": "2026-12-03T02:04:46.000Z",
+                          "sourceSystem": "kubernetes",
+                          "entityId": "pod:ci-ap-east-1:ci-runners:c91f-integration",
+                          "correlationId": "run-10826",
+                          "severity": "warning",
+                          "title": "Pod 调度失败",
+                          "detail": "0/3 nodes are available: 3 Insufficient cpu.",
+                          "rawRef": "fixture://run-10826/events/event-10",
+                          "evidenceUrl": "/api/runs/run-10826/events/event-10"
+                        }
+                      ],
+                      "transitions": []
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}/topology": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        }
+      ],
+      "get": {
+        "operationId": "getTopology",
+        "summary": "查询资源拓扑",
+        "description": "省略 at 时返回全程关系，含已结束的关系。指定 at 时只返回 validFrom <= at 且 validTo 为空或 at < validTo 的边，及这些边的两端实体和已经观测到的 Pipeline、Job。at 必须在运行观测窗口内，两端均允许相等。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/At"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "运行拓扑全程记录或指定时刻的快照。",
+            "headers": {
+              "Cache-Control": {
+                "description": "查询结果不缓存。",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Topology"
+                },
+                "example": {
+                  "runId": "run-10826",
+                  "at": "2026-12-03T02:00:00.000Z",
+                  "entities": [
+                    {
+                      "entityId": "pipeline:platform/payment-api:run-10826",
+                      "entityType": "Pipeline",
+                      "displayName": "release-validation",
+                      "sourceSystem": "ci-control-plane",
+                      "attributes": {}
+                    },
+                    {
+                      "entityId": "resource-pool:linux-x64",
+                      "entityType": "ResourcePool",
+                      "displayName": "linux-x64",
+                      "sourceSystem": "vm-pool",
+                      "attributes": {
+                        "provider": "vm",
+                        "region": "ap-east-1"
+                      }
+                    },
+                    {
+                      "entityId": "vm:linux-x64:vm-074",
+                      "entityType": "VirtualMachine",
+                      "displayName": "vm-074",
+                      "sourceSystem": "vm-pool",
+                      "attributes": {
+                        "pool": "linux-x64",
+                        "image": "ubuntu-24.04",
+                        "vCpu": 4
+                      }
+                    }
+                  ],
+                  "relations": [
+                    {
+                      "relationId": "relation-10",
+                      "fromEntityId": "resource-pool:linux-x64",
+                      "toEntityId": "vm:linux-x64:vm-074",
+                      "relationType": "CONTAINS",
+                      "validFrom": "2026-12-03T02:00:00.000Z",
+                      "validTo": null,
+                      "correlationId": "run-10826"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}/events": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        }
+      ],
+      "get": {
+        "operationId": "listEvents",
+        "summary": "筛选运行事件",
+        "description": "按实体、级别和事件发生时间过滤。时间区间为 [from, to)，未指定的边界不设限。结果按事件时间、接收时间和事件 ID 依次排序。使用 nextOffset 拉取下一页时沿用相同筛选和 limit。",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/EntityId"
+          },
+          {
+            "$ref": "#/components/parameters/Severity"
+          },
+          {
+            "$ref": "#/components/parameters/From"
+          },
+          {
+            "$ref": "#/components/parameters/To"
+          },
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "符合筛选条件的事件。示例时间窗中，所选 Pod 只有这一条 warning。",
+            "headers": {
+              "Cache-Control": {
+                "description": "查询结果不缓存。",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventList"
+                },
+                "example": {
+                  "runId": "run-10826",
+                  "events": [
+                    {
+                      "eventId": "event-10",
+                      "eventType": "FailedScheduling",
+                      "timestamp": "2026-12-03T02:04:38.000Z",
+                      "ingestedAt": "2026-12-03T02:04:46.000Z",
+                      "sourceSystem": "kubernetes",
+                      "entityId": "pod:ci-ap-east-1:ci-runners:c91f-integration",
+                      "correlationId": "run-10826",
+                      "severity": "warning",
+                      "title": "Pod 调度失败",
+                      "detail": "0/3 nodes are available: 3 Insufficient cpu.",
+                      "rawRef": "fixture://run-10826/events/event-10",
+                      "evidenceUrl": "/api/runs/run-10826/events/event-10"
+                    }
+                  ],
+                  "nextOffset": null
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}/events/{eventId}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        },
+        {
+          "$ref": "#/components/parameters/EventId"
+        }
+      ],
+      "get": {
+        "operationId": "getEventEvidence",
+        "summary": "查询事件和模拟证据",
+        "description": "返回归一化事件及其模拟来源记录。evidenceUrl 可以直接指向此路由。",
+        "responses": {
+          "200": {
+            "description": "事件和模拟来源记录。",
+            "headers": {
+              "Cache-Control": {
+                "description": "查询结果不缓存。",
+                "schema": {
+                  "type": "string",
+                  "const": "no-store"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EventEvidence"
+                },
+                "example": {
+                  "runId": "run-10826",
+                  "event": {
+                    "eventId": "event-10",
+                    "eventType": "FailedScheduling",
+                    "timestamp": "2026-12-03T02:04:38.000Z",
+                    "ingestedAt": "2026-12-03T02:04:46.000Z",
+                    "sourceSystem": "kubernetes",
+                    "entityId": "pod:ci-ap-east-1:ci-runners:c91f-integration",
+                    "correlationId": "run-10826",
+                    "severity": "warning",
+                    "title": "Pod 调度失败",
+                    "detail": "0/3 nodes are available: 3 Insufficient cpu.",
+                    "rawRef": "fixture://run-10826/events/event-10",
+                    "evidenceUrl": "/api/runs/run-10826/events/event-10"
+                  },
+                  "isMock": true,
+                  "sourceRecord": {
+                    "apiVersion": "v1",
+                    "kind": "Event",
+                    "lastTimestamp": "2026-12-03T02:04:38.000Z",
+                    "type": "Warning",
+                    "reason": "FailedScheduling",
+                    "message": "0/3 nodes are available: 3 Insufficient cpu.",
+                    "involvedObject": {
+                      "apiVersion": "v1",
+                      "kind": "Pod",
+                      "name": "integration-tests-c91f",
+                      "namespace": "ci-runners",
+                      "uid": "c91f-integration"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "RunId": {
+        "name": "runId",
+        "in": "path",
+        "required": true,
+        "description": "运行的不透明 ID，来自运行列表。",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "example": "run-10826"
+      },
+      "EventId": {
+        "name": "eventId",
+        "in": "path",
+        "required": true,
+        "description": "当前运行内的事件 ID，来自时间线或事件列表。",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "example": "event-10"
+      },
+      "EntityId": {
+        "name": "entityId",
+        "in": "query",
+        "description": "仅查询给定实体。URL 中对实体 ID 进行百分号编码。",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "example": "pod:ci-ap-east-1:ci-runners:c91f-integration"
+      },
+      "From": {
+        "name": "from",
+        "in": "query",
+        "description": "窗口开始，包含该时刻。",
+        "schema": {
+          "type": "string",
+          "format": "date-time",
+          "description": "带时区的 RFC 3339 时间。"
+        },
+        "example": "2026-12-03T02:04:30.000Z"
+      },
+      "To": {
+        "name": "to",
+        "in": "query",
+        "description": "窗口结束，不包含该时刻。",
+        "schema": {
+          "type": "string",
+          "format": "date-time",
+          "description": "带时区的 RFC 3339 时间。"
+        },
+        "example": "2026-12-03T02:04:45.000Z"
+      },
+      "At": {
+        "name": "at",
+        "in": "query",
+        "description": "拓扑快照的时间。省略时返回全程记录。",
+        "schema": {
+          "type": "string",
+          "format": "date-time",
+          "description": "带时区的 RFC 3339 时间。"
+        },
+        "example": "2026-12-03T02:00:00.000Z"
+      },
+      "Severity": {
+        "name": "severity",
+        "in": "query",
+        "description": "仅返回该级别的事件。",
+        "schema": {
+          "$ref": "#/components/schemas/Severity"
+        },
+        "example": "warning"
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "description": "单页最多返回的事件数，使用十进制数字。省略时返回从 offset 开始的全部匹配项。",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200
+        },
+        "example": 1
+      },
+      "Offset": {
+        "name": "offset",
+        "in": "query",
+        "description": "对筛选后的结果跳过的事件数，使用十进制数字。",
+        "schema": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9007199254740991,
+          "default": 0
+        },
+        "example": 0
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "请求 URL、参数或时间窗口无效。",
+        "headers": {
+          "Cache-Control": {
+            "description": "查询结果不缓存。",
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "运行、实体、事件或路由不存在。",
+        "headers": {
+          "Cache-Control": {
+            "description": "查询结果不缓存。",
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "example": {
+              "error": "Run not found.",
+              "code": "RUN_NOT_FOUND"
+            }
+          }
+        }
+      },
+      "MethodNotAllowed": {
+        "description": "只接受 GET 和 HEAD。",
+        "headers": {
+          "Cache-Control": {
+            "description": "查询结果不缓存。",
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          },
+          "Allow": {
+            "schema": {
+              "type": "string",
+              "const": "GET, HEAD"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "example": {
+              "error": "Method not allowed.",
+              "code": "METHOD_NOT_ALLOWED"
+            }
+          }
+        }
+      },
+      "InternalError": {
+        "description": "服务无法完成查询。",
+        "headers": {
+          "Cache-Control": {
+            "description": "查询结果不缓存。",
+            "schema": {
+              "type": "string",
+              "const": "no-store"
+            }
+          }
+        },
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/ApiError"
+            },
+            "example": {
+              "error": "Internal server error.",
+              "code": "INTERNAL_ERROR"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Run": {
+        "type": "object",
+        "description": "一次流水线运行。",
+        "required": [
+          "runId",
+          "pipelineName",
+          "repository",
+          "branch",
+          "commitSha",
+          "status",
+          "startAt",
+          "finishedAt",
+          "endAt",
+          "description"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string",
+            "description": "运行的不透明 ID。",
+            "examples": [
+              "run-10826"
+            ]
+          },
+          "pipelineName": {
+            "type": "string",
+            "description": "流水线名称。",
+            "examples": [
+              "release-validation"
+            ]
+          },
+          "repository": {
+            "type": "string",
+            "description": "仓库完整名称。",
+            "examples": [
+              "platform/payment-api"
+            ]
+          },
+          "branch": {
+            "type": "string",
+            "description": "分支名称。",
+            "examples": [
+              "main"
+            ]
+          },
+          "commitSha": {
+            "type": "string",
+            "description": "构建对应的提交标识。",
+            "examples": [
+              "a3f9c2d981be"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "description": "流水线最终状态。",
+            "examples": [
+              "Failed",
+              "Succeeded"
+            ]
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "运行观测窗口的开始。"
+          },
+          "finishedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "流水线业务终态时刻，不包含此后的资源清理。"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "运行观测窗口的结束，可以覆盖终态后的资源清理。"
+          },
+          "description": {
+            "type": "string",
+            "description": "场景描述。"
+          }
+        }
+      },
+      "Entity": {
+        "type": "object",
+        "description": "Pipeline、Job 或观测到的执行资源。",
+        "required": [
+          "entityId",
+          "entityType",
+          "displayName",
+          "sourceSystem",
+          "attributes"
+        ],
+        "properties": {
+          "entityId": {
+            "type": "string",
+            "description": "不透明实体 ID，可包含命名空间、Pod UID 或执行尝试。",
+            "examples": [
+              "pod:ci-ap-east-1:ci-runners:c91f-integration"
+            ]
+          },
+          "entityType": {
+            "type": "string",
+            "description": "实体类型。",
+            "examples": [
+              "Pipeline",
+              "Job",
+              "ResourceRequest",
+              "Pod",
+              "KubernetesNode",
+              "Cluster",
+              "ResourcePool",
+              "VirtualMachine",
+              "Runner"
+            ]
+          },
+          "displayName": {
+            "type": "string",
+            "description": "展示名称。"
+          },
+          "sourceSystem": {
+            "type": "string",
+            "description": "资源的来源系统。"
+          },
+          "attributes": {
+            "type": "object",
+            "description": "与实体类型相关的属性，例如 Job 的 attempt 或 Pod 的 namespace 和 uid。",
+            "additionalProperties": true
+          }
+        },
+        "examples": [
+          {
+            "entityId": "pod:ci-ap-east-1:ci-runners:c91f-integration",
+            "entityType": "Pod",
+            "displayName": "integration-tests-c91f",
+            "sourceSystem": "kubernetes",
+            "attributes": {
+              "cluster": "ci-ap-east-1",
+              "namespace": "ci-runners",
+              "uid": "c91f-integration"
+            }
+          }
+        ]
+      },
+      "StateTransition": {
+        "type": "object",
+        "description": "归一化状态变更记录。",
+        "required": [
+          "transitionId",
+          "entityId",
+          "fromState",
+          "toState",
+          "timestamp",
+          "ingestedAt",
+          "source",
+          "reason",
+          "correlationId",
+          "rawRef"
+        ],
+        "properties": {
+          "transitionId": {
+            "type": "string",
+            "description": "当前运行内的状态变更 ID。"
+          },
+          "entityId": {
+            "type": "string",
+            "description": "发生变更的实体。"
+          },
+          "fromState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "变更前状态，无已知前态时为 null。"
+          },
+          "toState": {
+            "type": "string",
+            "description": "变更后状态。"
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "变更的发生时间。"
+          },
+          "ingestedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "平台接收记录的时间。"
+          },
+          "source": {
+            "type": "string",
+            "description": "记录的来源系统。"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "状态变更原因，未提供时为 null。"
+          },
+          "correlationId": {
+            "type": "string",
+            "description": "跨事件关联 ID。"
+          },
+          "rawRef": {
+            "type": "string",
+            "description": "原始来源引用。"
+          }
+        }
+      },
+      "Slice": {
+        "type": "object",
+        "description": "一个实体在 [startAt, endAt) 内保持的状态。",
+        "required": [
+          "state",
+          "startAt",
+          "endAt",
+          "reason",
+          "open"
+        ],
+        "properties": {
+          "state": {
+            "type": "string",
+            "description": "状态值。Unknown 表示缺失状态。",
+            "examples": [
+              "Pending",
+              "Running",
+              "Unknown"
+            ]
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "状态区间开始，可能被查询窗口裁剪。"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "状态区间的右边界。"
+          },
+          "reason": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "状态原因，未提供时为 null。"
+          },
+          "open": {
+            "type": "boolean",
+            "description": "右端在查询边界或观测结束处截断，没有记录到该区间在右端发生了状态变化。"
+          }
+        }
+      },
+      "Track": {
+        "type": "object",
+        "description": "单一实体的时间线轨道，按事件发生时间排序。",
+        "required": [
+          "entity",
+          "slices",
+          "events",
+          "transitions"
+        ],
+        "properties": {
+          "entity": {
+            "$ref": "#/components/schemas/Entity"
+          },
+          "slices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Slice"
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "transitions": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/StateTransition"
+            }
+          }
+        }
+      },
+      "Relation": {
+        "type": "object",
+        "description": "从 fromEntityId 指向 toEntityId 的、有有效期的关系。",
+        "required": [
+          "relationId",
+          "fromEntityId",
+          "toEntityId",
+          "relationType",
+          "validFrom",
+          "validTo",
+          "correlationId"
+        ],
+        "properties": {
+          "relationId": {
+            "type": "string",
+            "description": "当前运行内的关系 ID。"
+          },
+          "fromEntityId": {
+            "type": "string",
+            "description": "起点实体 ID。"
+          },
+          "toEntityId": {
+            "type": "string",
+            "description": "目标实体 ID。"
+          },
+          "relationType": {
+            "type": "string",
+            "description": "关系类型。",
+            "examples": [
+              "DEPENDS_ON",
+              "REQUESTED",
+              "ALLOCATED_TO",
+              "CREATED",
+              "RUNS_ON",
+              "LEASED",
+              "CONTAINS",
+              "RETRY_OF"
+            ]
+          },
+          "validFrom": {
+            "type": "string",
+            "format": "date-time",
+            "description": "关系生效时刻，包含。"
+          },
+          "validTo": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "关系解除时刻，不包含。null 表示未记录解除。"
+          },
+          "correlationId": {
+            "type": "string",
+            "description": "跨事件关联 ID。"
+          }
+        }
+      },
+      "Severity": {
+        "type": "string",
+        "enum": [
+          "info",
+          "warning",
+          "error"
+        ]
+      },
+      "Event": {
+        "type": "object",
+        "description": "归一化事件。",
+        "required": [
+          "eventId",
+          "eventType",
+          "timestamp",
+          "ingestedAt",
+          "sourceSystem",
+          "entityId",
+          "correlationId",
+          "severity",
+          "title",
+          "detail",
+          "rawRef",
+          "evidenceUrl"
+        ],
+        "properties": {
+          "eventId": {
+            "type": "string",
+            "description": "当前运行内的事件 ID。",
+            "examples": [
+              "event-10"
+            ]
+          },
+          "eventType": {
+            "type": "string",
+            "description": "来源事件的类型。",
+            "examples": [
+              "FailedScheduling"
+            ]
+          },
+          "timestamp": {
+            "type": "string",
+            "format": "date-time",
+            "description": "源系统记录的事件发生时间。"
+          },
+          "ingestedAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "平台接收事件的时间。"
+          },
+          "sourceSystem": {
+            "type": "string",
+            "description": "来源系统。"
+          },
+          "entityId": {
+            "type": "string",
+            "description": "关联实体 ID。"
+          },
+          "correlationId": {
+            "type": "string",
+            "description": "跨事件关联 ID。"
+          },
+          "severity": {
+            "$ref": "#/components/schemas/Severity"
+          },
+          "title": {
+            "type": "string",
+            "description": "简明事件标题。"
+          },
+          "detail": {
+            "type": "string",
+            "description": "事件的详细说明。"
+          },
+          "rawRef": {
+            "type": "string",
+            "format": "uri",
+            "description": "源记录的标识，fixture:// 为 Demo 的模拟来源。"
+          },
+          "evidenceUrl": {
+            "type": "string",
+            "format": "uri-reference",
+            "description": "本服务上的证据详情相对地址。"
+          }
+        }
+      },
+      "RunList": {
+        "type": "object",
+        "description": "运行列表响应。",
+        "required": [
+          "runs"
+        ],
+        "properties": {
+          "runs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Run"
+            }
+          }
+        }
+      },
+      "RunDetail": {
+        "type": "object",
+        "description": "运行详情响应。",
+        "required": [
+          "run",
+          "entities"
+        ],
+        "properties": {
+          "run": {
+            "$ref": "#/components/schemas/Run"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entity"
+            }
+          }
+        }
+      },
+      "Timeline": {
+        "type": "object",
+        "description": "一次运行的时间线查询结果。",
+        "required": [
+          "runId",
+          "startAt",
+          "endAt",
+          "tracks"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "startAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "实际返回的窗口开始。"
+          },
+          "endAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "实际返回的窗口结束。"
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Track"
+            }
+          }
+        }
+      },
+      "Topology": {
+        "type": "object",
+        "description": "运行关系历史或时刻快照。",
+        "required": [
+          "runId",
+          "at",
+          "entities",
+          "relations"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time",
+            "description": "快照时间。null 表示全程关系。"
+          },
+          "entities": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Entity"
+            }
+          },
+          "relations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Relation"
+            }
+          }
+        }
+      },
+      "EventList": {
+        "type": "object",
+        "description": "筛选后的事件列表，可分批请求。",
+        "required": [
+          "runId",
+          "events",
+          "nextOffset"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Event"
+            }
+          },
+          "nextOffset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "下一页的 offset。null 表示没有下一页。"
+          }
+        }
+      },
+      "EventEvidence": {
+        "type": "object",
+        "description": "归一化事件及对应的模拟来源记录。",
+        "required": [
+          "runId",
+          "event",
+          "isMock",
+          "sourceRecord"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "event": {
+            "$ref": "#/components/schemas/Event"
+          },
+          "isMock": {
+            "type": "boolean",
+            "const": true,
+            "description": "本 Demo 的证据是模拟记录。"
+          },
+          "sourceRecord": {
+            "type": "object",
+            "description": "模拟来源载荷。根据事件类型可能为 Kubernetes Event、Kubernetes Pod Watch 记录或服务结构化日志。字段因来源系统而不同。",
+            "additionalProperties": true
+          }
+        }
+      },
+      "ApiError": {
+        "type": "object",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "error": {
+            "type": "string",
+            "description": "可读错误信息。"
+          },
+          "code": {
+            "type": "string",
+            "description": "可用于程序处理的错误码。",
+            "enum": [
+              "INVALID_QUERY",
+              "INVALID_TIME_RANGE",
+              "ENDPOINT_NOT_FOUND",
+              "RUN_NOT_FOUND",
+              "ENTITY_NOT_FOUND",
+              "EVENT_NOT_FOUND",
+              "METHOD_NOT_ALLOWED",
+              "INTERNAL_ERROR",
+              "INVALID_URL"
+            ]
+          },
+          "parameter": {
+            "type": "string",
+            "description": "错误涉及具体参数时返回该参数名。"
+          }
+        }
+      }
+    }
+  }
+}

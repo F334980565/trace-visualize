@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="zh-Hans" data-theme="dark">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta name="color-scheme" content="dark light">
+    <title>CI Run Inspector</title>
+    <script src="/theme.js"></script>
+    <link rel="stylesheet" href="/styles.css">
+  </head>
+  <body>
+    <div id="ci-console" class="ci-console">
+      <header class="app-header">
+        <div class="wordmark"><span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i></span><span>CI Run Inspector</span></div>
+        <div class="header-right">
+          <span class="demo-indicator"><span></span>模拟数据</span>
+          <span class="header-rule"></span>
+          <span class="timezone">UTC+08:00</span>
+          <button type="button" class="theme-toggle" data-theme-toggle aria-label="切换为浅色主题" disabled>浅色</button>
+        </div>
+      </header>
+      <main class="workspace">
+        <div class="run-control">
+          <div class="breadcrumbs"><span>流水线</span><span aria-hidden="true">›</span><span data-ci="breadcrumb">执行详情</span></div>
+          <label class="run-switch"><span>切换运行</span><select data-ci="run-select" aria-label="切换运行" disabled><option>加载中…</option></select></label>
+        </div>
+        <section class="run-head" aria-label="运行概况">
+          <div class="run-heading">
+            <div class="run-title-line"><h1 data-ci="run-title">执行详情</h1><span data-ci="run-status"></span></div>
+            <div class="run-meta" data-ci="run-meta"></div>
+            <p class="run-description" data-ci="run-description"></p>
+          </div>
+          <div class="run-metrics" data-ci="metrics"></div>
+        </section>
+        <div data-ci="error" class="error-banner" hidden role="alert"></div>
+        <div class="view-tabs" role="tablist" aria-label="运行视图">
+          <button type="button" class="view-tab active" id="timeline-tab" role="tab" aria-controls="timeline-panel" aria-selected="true" data-view="timeline"><span class="tab-icon timeline-icon" aria-hidden="true"></span>执行时序</button>
+          <button type="button" class="view-tab" id="topology-tab" role="tab" aria-controls="topology-panel" aria-selected="false" tabindex="-1" data-view="topology"><span class="tab-icon topology-icon" aria-hidden="true"></span>依赖拓扑</button>
+        </div>
+        <div class="debug-layout">
+          <section class="debug-panel" id="timeline-panel" role="tabpanel" aria-labelledby="timeline-tab">
+            <div class="panel-head">
+              <div><h2>状态时序</h2><p>Pipeline、Job 与计算资源共用一条时间轴</p></div>
+              <div class="timeline-controls">
+                <label class="control-with-select"><span class="visually-hidden">筛选轨道</span><select data-ci="filter"><option value="all">全部轨道</option><option value="job">仅 Job</option><option value="resource">仅资源</option><option value="issue">有异常</option></select></label>
+                <div class="zoom-controls" aria-label="时间线缩放">
+                  <button type="button" data-action="zoom-out" aria-label="缩小" title="缩小">−</button>
+                  <button type="button" data-action="zoom-in" aria-label="放大" title="放大">+</button>
+                </div>
+                <button type="button" class="control" data-action="fit">适应全程</button>
+              </div>
+            </div>
+            <div class="timeline-legend" aria-label="状态图例">
+              <span><i class="legend-swatch waiting"></i>等待</span>
+              <span><i class="legend-swatch preparing"></i>准备</span>
+              <span><i class="legend-swatch running"></i>运行 / 可用</span>
+              <span><i class="legend-swatch success"></i>完成</span>
+              <span><i class="legend-swatch failure"></i>异常</span>
+              <span><i class="legend-swatch inactive"></i>结束 / 跳过</span>
+              <span><i class="legend-swatch unknown"></i>未知 / 未采集</span>
+              <span><i class="legend-dot"></i>离散事件</span>
+            </div>
+            <div class="timeline-scroll" data-ci="timeline">
+              <div class="empty-message">正在读取运行数据…</div>
+            </div>
+            <div class="time-control">
+              <label for="history-time">回看时刻</label>
+              <input type="range" id="history-time" data-ci="time-range" min="0" max="1" step="0.001" value="0" disabled>
+              <output data-ci="time-readout" for="history-time">—</output>
+            </div>
+          </section>
+          <section class="debug-panel" id="topology-panel" role="tabpanel" aria-labelledby="topology-tab" hidden>
+            <div class="panel-head">
+              <div><h2>依赖拓扑</h2><p>按方向查看 Job 依赖和实际绑定的资源</p></div>
+              <label class="control-with-select"><span class="visually-hidden">关系时间范围</span><select data-ci="topology-mode"><option value="moment">回看时刻</option><option value="all">运行全程</option></select></label>
+            </div>
+            <div class="topology-context"><span data-ci="topology-time"></span><span><i class="edge-example"></i>执行 / 绑定</span><span><i class="edge-example logical"></i>逻辑依赖</span></div>
+            <div data-ci="topology" class="topology-body"><div class="empty-message">正在读取关系…</div></div>
+            <div class="time-control" data-ci="topology-time-control">
+              <label for="topology-history-time">回看时刻</label>
+              <input type="range" id="topology-history-time" data-ci="topology-range" min="0" max="1" step="0.001" value="0" disabled>
+              <output data-ci="topology-readout" for="topology-history-time">—</output>
+            </div>
+          </section>
+          <aside class="detail-panel" aria-label="实体详情" data-ci="details">
+            <div class="empty-message">选择轨道或节点查看详情</div>
+          </aside>
+        </div>
+      </main>
+    </div>
+    <script type="module">
+      import { mountConsole } from '/app.mjs';
+      mountConsole(document.querySelector('#ci-console'));
+    </script>
+  </body>
+</html>
