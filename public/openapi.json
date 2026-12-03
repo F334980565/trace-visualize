@@ -3,7 +3,7 @@
   "info": {
     "title": "CI Run Inspector API",
     "version": "0.1.0",
-    "description": "本地 Demo 以只读方式查询模拟运行、状态和资源关系。时间参数为带时区的 RFC 3339 时间，可带 1 至 3 位秒小数，闰秒不受支持。UTC 用 Z 表示，数字偏移量中的正号应写成 %2B。响应时间统一为 UTC。每个 API 查询参数只能出现一次，未知参数返回 400。GET 路由也接受 HEAD，返回与 GET 相同的状态和响应头，响应体为空。其他方法返回 405，并携带 Allow: GET, HEAD。"
+    "description": "本地 Demo 以只读方式查询模拟运行与本地真实归档中的状态、资源关系和日志。时间参数为带时区的 RFC 3339 时间，可带 1 至 3 位秒小数，闰秒不受支持。UTC 用 Z 表示，数字偏移量中的正号应写成 %2B。响应时间统一为 UTC。每个 API 查询参数只能出现一次，未知参数返回 400。GET 路由也接受 HEAD，返回与 GET 相同的状态和响应头，响应体为空。其他方法返回 405，并携带 Allow: GET, HEAD。"
   },
   "servers": [
     {
@@ -219,6 +219,49 @@
         }
       }
     },
+    "/api/runs/{runId}/dependencies": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/RunId"
+        },
+        {
+          "name": "entityId",
+          "in": "query",
+          "required": true,
+          "description": "依赖时序的起始实体 ID。",
+          "schema": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getDependencyScope",
+        "summary": "查询选中实体的依赖时序范围",
+        "description": "返回起始实体及沿注册关系规则可到达的执行实体和资源。保留每条边的原始方向和有效期。",
+        "responses": {
+          "200": {
+            "description": "选中的实体、依赖实体和关系。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DependencyScope"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
     "/api/runs/{runId}/topology": {
       "parameters": [
         {
@@ -404,11 +447,11 @@
       ],
       "get": {
         "operationId": "getEventEvidence",
-        "summary": "查询事件和模拟证据",
-        "description": "返回归一化事件及其模拟来源记录。evidenceUrl 可以直接指向此路由。",
+        "summary": "查询事件和对应的来源证据",
+        "description": "返回归一化事件及其来源记录。evidenceKind 区分服务日志、归档 trace、快照字段和模拟记录。rawLog 存在时可直接定位归档日志行。",
         "responses": {
           "200": {
-            "description": "事件和模拟来源记录。",
+            "description": "事件及其来源记录。",
             "headers": {
               "Cache-Control": {
                 "description": "查询结果不缓存。",
@@ -467,6 +510,160 @@
           },
           "500": {
             "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}/logs": {
+      "get": {
+        "operationId": "listArchiveLogs",
+        "summary": "列出归档日志",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "$ref": "#/components/parameters/EntityId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "归档日志查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveLogList"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "找不到 Run、实体或归档日志。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/runs/{runId}/logs/{logId}": {
+      "get": {
+        "operationId": "getArchiveLogPage",
+        "summary": "按行读取归档日志",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/RunId"
+          },
+          {
+            "name": "logId",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Offset"
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 300,
+              "default": 120
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "归档日志查询结果。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArchiveLogPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "找不到 Run、实体或归档日志。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            }
+          },
+          "500": {
+            "$ref": "#/components/responses/InternalError"
+          }
+        }
+      }
+    },
+    "/api/model": {
+      "get": {
+        "operationId": "getCiModel",
+        "summary": "读取实体、状态和关系模型",
+        "parameters": [
+          {
+            "name": "runId",
+            "in": "query",
+            "description": "合并指定归档注册的实体和依赖类型。",
+            "schema": { "type": "string", "minLength": 1 }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "归一化模型目录。",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "version",
+                    "entities",
+                    "relations",
+                    "stateAliases"
+                  ],
+                  "properties": {
+                    "version": {
+                      "type": "integer"
+                    },
+                    "entities": {
+                      "type": "object"
+                    },
+                    "relations": {
+                      "type": "object"
+                    },
+                    "stateAliases": {
+                      "type": "object"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
           }
         }
       }
@@ -734,7 +931,10 @@
             "description": "运行观测窗口的开始。"
           },
           "finishedAt": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
             "description": "流水线业务终态时刻，不包含此后的资源清理。"
           },
@@ -746,6 +946,18 @@
           "description": {
             "type": "string",
             "description": "场景描述。"
+          },
+          "kind": {
+            "type": "string",
+            "const": "archive",
+            "description": "真实归档回放。模拟样例省略。"
+          },
+          "sourceStatus": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "归档来源报告的状态拼写。"
           }
         }
       },
@@ -772,7 +984,10 @@
             "description": "实体类型。",
             "examples": [
               "Pipeline",
+              "Stage",
               "Job",
+              "ExtensionJob",
+              "Step",
               "ResourceRequest",
               "Pod",
               "KubernetesNode",
@@ -851,9 +1066,12 @@
             "description": "变更的发生时间。"
           },
           "ingestedAt": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
-            "description": "平台接收记录的时间。"
+            "description": "平台接收时间。未采集时为 null。"
           },
           "source": {
             "type": "string",
@@ -873,6 +1091,16 @@
           "rawRef": {
             "type": "string",
             "description": "原始来源引用。"
+          },
+          "evidenceKind": {
+            "$ref": "#/components/schemas/EvidenceKind"
+          },
+          "sourceState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "记录中的原始状态值。"
           }
         }
       },
@@ -916,6 +1144,31 @@
           "open": {
             "type": "boolean",
             "description": "右端在查询边界或观测结束处截断，没有记录到该区间在右端发生了状态变化。"
+          },
+          "derivedFromEntityId": {
+            "type": "string",
+            "description": "派生状态的直接来源实体。扩展 Job 指向子流水线。"
+          },
+          "sourceState": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "记录中的原始状态值。"
+          },
+          "sourcePhase": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "仅由归档时间字段确定的区间。该字段不是状态。"
+          },
+          "rawRef": {
+            "type": "string",
+            "description": "该区间起点的来源记录。"
+          },
+          "evidenceKind": {
+            "$ref": "#/components/schemas/EvidenceKind"
           }
         }
       },
@@ -988,7 +1241,8 @@
               "RUNS_ON",
               "LEASED",
               "CONTAINS",
-              "RETRY_OF"
+              "RETRY_OF",
+              "EXPANDS_TO"
             ]
           },
           "validFrom": {
@@ -1004,6 +1258,13 @@
             "format": "date-time",
             "description": "关系解除时刻，不包含。null 表示未记录解除。"
           },
+          "rawRef": {
+            "type": "string",
+            "description": "生成该关系的原始来源。"
+          },
+          "evidenceKind": {
+            "$ref": "#/components/schemas/EvidenceKind"
+          },
           "correlationId": {
             "type": "string",
             "description": "跨事件关联 ID。"
@@ -1017,6 +1278,11 @@
           "warning",
           "error"
         ]
+      },
+      "EvidenceKind": {
+        "type": "string",
+        "enum": ["raw_log", "trace", "snapshot", "fixture"],
+        "description": "服务原始日志、归档 trace、快照记录或模拟记录。"
       },
       "Event": {
         "type": "object",
@@ -1056,9 +1322,12 @@
             "description": "源系统记录的事件发生时间。"
           },
           "ingestedAt": {
-            "type": "string",
+            "type": [
+              "string",
+              "null"
+            ],
             "format": "date-time",
-            "description": "平台接收事件的时间。"
+            "description": "平台接收时间。未采集时为 null。"
           },
           "sourceSystem": {
             "type": "string",
@@ -1085,8 +1354,18 @@
           },
           "rawRef": {
             "type": "string",
-            "format": "uri",
-            "description": "源记录的标识，fixture:// 为 Demo 的模拟来源。"
+            "description": "对应的档案路径、行号、记录指针或模拟来源标识。"
+          },
+          "evidenceKind": {
+            "$ref": "#/components/schemas/EvidenceKind"
+          },
+          "rawLog": {
+            "$ref": "#/components/schemas/RawLogLocation"
+          },
+          "marker": {
+            "type": "boolean",
+            "default": true,
+            "description": "为 false 时保留事件记录和证据，时间线不绘制菱形。"
           },
           "evidenceUrl": {
             "type": "string",
@@ -1195,6 +1474,35 @@
           }
         }
       },
+      "DependencyScope": {
+        "type": "object",
+        "required": ["runId", "entityId", "entities", "relations"],
+        "properties": {
+          "runId": { "type": "string" },
+          "entityId": { "type": "string" },
+          "entities": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Entity" }
+          },
+          "relations": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/Relation" }
+          }
+        }
+      },
+      "RawLogLocation": {
+        "type": "object",
+        "required": ["logId", "lineNumber", "originalPath"],
+        "properties": {
+          "logId": { "type": "string" },
+          "lineNumber": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "归档日志流中的一基行号。请求日志页时使用 offset=lineNumber-1。"
+          },
+          "originalPath": { "type": "string" }
+        }
+      },
       "EventList": {
         "type": "object",
         "description": "筛选后的事件列表，可分批请求。",
@@ -1225,7 +1533,7 @@
       },
       "EventEvidence": {
         "type": "object",
-        "description": "归一化事件及对应的模拟来源记录。",
+        "description": "归一化事件及对应的来源记录。",
         "required": [
           "runId",
           "event",
@@ -1241,12 +1549,11 @@
           },
           "isMock": {
             "type": "boolean",
-            "const": true,
-            "description": "本 Demo 的证据是模拟记录。"
+            "description": "模拟证据为 true，真实归档为 false。"
           },
           "sourceRecord": {
             "type": "object",
-            "description": "模拟来源载荷。根据事件类型可能为 Kubernetes Event、Kubernetes Pod Watch 记录或服务结构化日志。字段因来源系统而不同。",
+            "description": "对应的来源记录，字段随来源系统变化。",
             "additionalProperties": true
           }
         }
@@ -1274,12 +1581,110 @@
               "EVENT_NOT_FOUND",
               "METHOD_NOT_ALLOWED",
               "INTERNAL_ERROR",
-              "INVALID_URL"
+              "INVALID_URL",
+              "LOG_NOT_FOUND"
             ]
           },
           "parameter": {
             "type": "string",
             "description": "错误涉及具体参数时返回该参数名。"
+          }
+        }
+      },
+      "ArchiveLog": {
+        "type": "object",
+        "required": [
+          "logId",
+          "title",
+          "source",
+          "originalPath",
+          "entityId",
+          "lineCount",
+          "empty"
+        ],
+        "properties": {
+          "logId": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "source": {
+            "enum": [
+              "backend",
+              "gitcode",
+              "octopus",
+              "metadata"
+            ]
+          },
+          "originalPath": {
+            "type": "string"
+          },
+          "entityId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "lineCount": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "empty": {
+            "type": "boolean"
+          }
+        }
+      },
+      "ArchiveLogList": {
+        "type": "object",
+        "required": [
+          "runId",
+          "logs"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "logs": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ArchiveLog"
+            }
+          }
+        }
+      },
+      "ArchiveLogPage": {
+        "type": "object",
+        "required": [
+          "runId",
+          "log",
+          "offset",
+          "lines",
+          "nextOffset"
+        ],
+        "properties": {
+          "runId": {
+            "type": "string"
+          },
+          "log": {
+            "$ref": "#/components/schemas/ArchiveLog"
+          },
+          "offset": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "lines": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "nextOffset": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0
           }
         }
       }

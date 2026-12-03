@@ -1,4 +1,5 @@
-import {getEvent, getEvents, getRun, getTimeline, getTopology, listRuns} from "./demo-data.mjs";
+import {getDependencyModel, getEvent, getEvents, getLogPage, getLogs, getRun, getTimeline, getTopology, listRuns} from "./demo-data.mjs";
+import {dependencyRegistry, dependencyScope, getCiModel} from "./ci-model.mjs";
 
 export class ApiError extends Error {
   constructor(status, code, message, parameter) {
@@ -12,7 +13,9 @@ export class ApiError extends Error {
 const queryParameters = {
   timeline: ["from", "to", "entityId"],
   topology: ["at"],
+  dependencies: ["entityId"],
   events: ["entityId", "severity", "from", "to", "limit", "offset"],
+  logs: ["entityId"],
 };
 const severities = new Set(["info", "warning", "error"]);
 const timestampPattern = /^(\d{4})-(\d{2})-(\d{2})T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?(?:Z|[+-](?:[01]\d|2[0-3]):[0-5]\d)$/i;
@@ -97,6 +100,15 @@ function topology(params, run) {
   return getTopology(run.runId, at);
 }
 
+function dependencies(params, runDetail) {
+  if (!params.get("entityId")) {
+    throw new ApiError(400, "INVALID_QUERY", "entityId is required.", "entityId");
+  }
+  const entityId = readEntity(params, runDetail);
+  const {runId} = runDetail.run;
+  return dependencyScope(getTopology(runId), entityId, dependencyRegistry(getDependencyModel(runId)));
+}
+
 function events(params, runDetail) {
   const {from, to} = readWindow(params);
   const severity = params.get("severity");
@@ -112,14 +124,24 @@ function events(params, runDetail) {
 
 export function queryApi(path, params) {
   const [prefix, collection, runId, resource, eventId] = path;
+  if (prefix === "api" && collection === "model" && path.length === 2) {
+    validateQuery(params, ["runId"]);
+    const modelRunId = params.get("runId");
+    if (modelRunId !== null && !getRun(modelRunId)) {
+      throw new ApiError(404, "RUN_NOT_FOUND", "Run not found.", "runId");
+    }
+    return getCiModel(getDependencyModel(modelRunId));
+  }
   const eventDetail = path.length === 5 && resource === "events" && Boolean(eventId);
+  const logDetail = path.length === 5 && resource === "logs" && Boolean(eventId);
   const validRunRoute = Boolean(runId) && (path.length === 3
-    || (path.length === 4 && Object.hasOwn(queryParameters, resource)) || eventDetail);
+    || (path.length === 4 && Object.hasOwn(queryParameters, resource)) || eventDetail || logDetail);
   if (prefix !== "api" || collection !== "runs" || (path.length !== 2 && !validRunRoute)) {
     throw new ApiError(404, "ENDPOINT_NOT_FOUND", "Endpoint not found.");
   }
 
-  validateQuery(params, eventDetail || resource === undefined ? [] : queryParameters[resource]);
+  validateQuery(params, logDetail ? ["offset", "limit"] :
+    eventDetail || resource === undefined ? [] : queryParameters[resource]);
   if (path.length === 2) return listRuns();
 
   const detail = getRun(runId);
@@ -130,7 +152,16 @@ export function queryApi(path, params) {
     if (!result) throw new ApiError(404, "EVENT_NOT_FOUND", "Event not found.");
     return result;
   }
+  if (logDetail) {
+    const offset = readInteger(params, "offset", 0, Number.MAX_SAFE_INTEGER, 0);
+    const limit = readInteger(params, "limit", 1, 300, 120);
+    const log = getLogPage(runId, eventId, offset, limit);
+    if (!log) throw new ApiError(404, "LOG_NOT_FOUND", "Archive log not found.");
+    return log;
+  }
+  if (resource === "logs") return getLogs(runId, readEntity(params, detail));
   if (resource === "timeline") return timeline(params, detail);
   if (resource === "topology") return topology(params, detail.run);
+  if (resource === "dependencies") return dependencies(params, detail);
   return events(params, detail);
 }

@@ -1,6 +1,6 @@
 # CI 执行观测 Demo
 
-用于查看一次自研 CI Pipeline Run 的调度、执行和资源回收。样例覆盖自接入 Kubernetes 和池化 VM，页面通过同源 HTTP API 查询。样例数据为模拟记录。
+用于查看一次自研 CI Pipeline Run 的调度、执行和资源回收。页面通过同源 HTTP API 查询，可以切换 Kubernetes、池化 VM 模拟样例和本地导入的真实诊断归档。
 
 ## 启动
 
@@ -15,8 +15,34 @@ npm start
 ## 排查路径
 
 - 选择 `run-10826`，从失败的 `integration-tests` 找到 Pod 调度失败事件。用同一时间轴对比 Job 等待、资源申请、Pod 状态、失败回调和资源清理。另一个 Job 使用的 Node 缺少状态历史，显示为未知。
+- 拖动 **横轴缩放** 滑条，向右放大，最窄显示 1 秒。也可以拖动横轴刻度选区，或在实体详情中选择要放大的区间。**适应全程** 将横轴恢复到整次运行。
+- Runner 轨道用虚线显示 `job_start → job_end` 的占用记录。点 `heartbeat_lost` 标记可查看原始事件。收到明确的 `unregistered` 后，终态显示到归档观测截止。
+- 在 Job 或扩展 Job 的详情中点 **查看依赖时序**，在同一横轴上看该 Job、Step、子流水线及通过已有关系关联的 Runner、Pod、VM 等。关系记录保留方向和有效期。
 - 打开拓扑，移动时间游标查看关系何时建立或解除。使用全历史视图时，已删除 Pod 的关系仍可查询。
 - 选择 `run-10825`，对照池化 VM 的 Runner 注册超时、隔离、重试和释放。成功重试使用的 VM 随后被下游 Job 再次租用。两套资源路径使用同一套 API 与页面组件。
+
+## 导入真实归档
+
+导入器需要 Python 3.9+，不需要第三方包。它读取诊断 ZIP（包含 `pipeline/octopus_data.json`），或读取 Git 树里的 `.zip.manifest.json` 及分片。导入前检查分片数量、每片大小和 ZIP CRC。整个过程不切换源仓库分支。
+
+```powershell
+# 已经拼好的诊断 ZIP
+python -X utf8 scripts/import-archive.py 'C:/path/to/diagnose.zip'
+
+# 从 langGraph-autotest 已 fetch 到本地的 Git 引用读取全部诊断包
+$sourceRepo = 'F:/Projects/langGraph-autotest'
+$importArgs = @('--git-repo', $sourceRepo, '--ref', 'origin/main')
+git -C $sourceRepo ls-tree -r --name-only origin/main -- docs/samples/raw-archives |
+  Where-Object { $_ -like '*.zip.manifest.json' } |
+  ForEach-Object { $importArgs += @('--manifest', $_) }
+python -X utf8 scripts/import-archive.py @importArgs
+```
+
+带 `raw/jobs/`、`raw/runners/` 的补充全量包用 `--supplement-manifest <Git 树内清单路径>`。导入器用 Octopus 或 GitCode 的流水线 ID 关联诊断包。缺任何分片都会报错。
+
+默认结果在 Git 忽略的 `.local/archives/` 下。用 `--out` 可指定其他本地目录，启动服务时用 `TRACE_ARCHIVE_DIR` 指向它。导入后重启 `npm start`。在运行下拉框选真实归档，点 **归档日志** 查看后端 CLS、GitCode Job、Octopus Job 日志和原始状态 JSON。实体详情可按已证实的关联缩小日志范围。没有唯一关联的文件仍可从运行全程打开。
+
+时间线优先读取 `trace/graph.json` 的区间和 `trace/events.jsonl` 的事件。缺 trace 的包只用实际存在的 Octopus 时间字段，不填补缺失区间。归档里的本地时间按 UTC+08:00 解析，API 响应统一为 UTC。Job 到 Runner 的实线关系使用已记录的 Runner ID 和运行区间。已有 Pod 事件可以作为证据，缺失的 Node 和 VM 租约不会自动补出。日志保存在项目本地，和公开的模拟数据分开。
 
 ## 数据模型
 
@@ -25,9 +51,44 @@ npm start
 | `Entity` | `entityId`, `entityType`, `displayName`, `sourceSystem`, `attributes` | 表示 Pipeline、Job、ResourceRequest、ResourcePool、Cluster、Pod、KubernetesNode、Runner、VM 等。Job ID 包含执行尝试，Pod ID 保留集群、命名空间和 UID 的上下文。 |
 | `StateTransition` | `transitionId`, `entityId`, `fromState`, `toState`, `timestamp`, `ingestedAt`, `source`, `reason`, `correlationId`, `rawRef` | 保存源系统的状态变更。按事件发生时间构建区间，接收时间保留作排障证据。 |
 | `Relation` | `relationId`, `fromEntityId`, `toEntityId`, `relationType`, `validFrom`, `validTo`, `correlationId` | 有向边。逻辑依赖 `DEPENDS_ON` 与实际分配 `ALLOCATED_TO` 各有语义。 |
-| `Event` | `eventId`, `eventType`, `timestamp`, `ingestedAt`, `sourceSystem`, `entityId`, `correlationId`, `rawRef` | 调度拒绝、回调和清理等离散证据。一条事件无需触发状态变更。 |
+| `Event` | `eventId`, `eventType`, `timestamp`, `ingestedAt`, `sourceSystem`, `entityId`, `correlationId`, `rawRef`, `evidenceKind`, `rawLog?` | 调度拒绝、回调和清理等离散证据。一条事件无需触发状态变更。 |
 
 响应时间使用 UTC，精度为毫秒。Run 的 `finishedAt` 是业务结束时间，`endAt` 是观测窗口右端，可以包含后续资源清理。查询窗口可以从一个状态的中间开始。时间线会返回裁剪后的 `slice`，并保留窗口内真实发生的状态变更。由观测或查询窗口截断右端的区间标记为 `open: true`。有实体存在的证据但没有状态记录时，返回 `Unknown`；实体还未出现的时段留空。
+
+### 实体层级和状态归并
+
+状态目录在 [src/ci-model.json](src/ci-model.json)，也可以请求 `GET /api/model`。目录分别列出样例已观察状态、平台回调解析器支持的状态和预留状态。典型路径仅用于说明，历史回放不会要求每次执行经过所有状态。
+
+```text
+Pipeline (root) → Stage → Job → Step
+                       └→ ExtensionJob → Pipeline (child) → Stage → Job → Step
+                              Job ── RUNS_ON ──→ Runner
+```
+
+- `CONTAINS` 表示执行结构，`DEPENDS_ON` 来自同一流水线中能明确映射到执行实例的 `needs`。`EXPANDS_TO` 按父侧 mapping 或子侧 `parent_job_run_id` 连接壳与子流水线。`RUNS_ON` 只关联普通 Job 和有实际绑定的 Runner，Runner 在不同时间可以服务不同 Job。
+- Stage 内 `id` 可以是定义 ID，`job_id` 才是这次的执行 ID。Step 使用 Job 执行 ID 和 Step 执行 ID 组成实体键。若归档没有子流水线的 Stage 证据，保留 `Pipeline → Job` 的降级关系。
+- 普通 Job、Stage 和 Pipeline 仍以各层自己的平台上报为准。下层结果会参与上层聚合；收尾、取消、`continue-on-error` 和阶段策略也会改变结果。缺平台结果时不重算一个假终态。
+- 扩展 Job 采用关联子流水线的状态区间，响应的 `derivedFromEntityId` 指向该子流水线。壳的原始上报仍可在实体属性和事件里查看。子流水线没有观测的时段保留壳上报。
+- Runner 的占用阶段与 Runner 自身生命周期分开。Job 占用区间显示为 `Busy`，注册、心跳丢失和注销作为独立证据。空档不自动标为 `Idle`。前端时序筛选中的「仅 Step」可以单独查看 Step。
+
+归档回放优先显示 `Slice.sourceState` 和 `Run.sourceStatus` 的原始拼写。状态图例从当前可见轨道与时间窗口生成。只有时间字段的区间携带 `sourcePhase`，用虚线显示字段范围；`state` 仍用于配色和查询。
+
+### 时间线事件与原始记录
+
+时序图的菱形从 `Event` 渲染。靠得很近的事件共享一个标记，详细列表保留每条事件及其证据。竖直游标表示回看时刻。
+
+| `evidenceKind` | 点开的内容 |
+| --- | --- |
+| `raw_log` | 归档内保存的那条服务日志记录，如 CloudScope 的一条日志。 |
+| `trace` | 归档整理后的 trace 记录，如 `job_start`、`job_end`。记录的来源系统可能是 CloudScope。 |
+| `snapshot` | 平台状态快照、回调提取记录或原始时间字段。 |
+| `fixture` | 模拟数据的来源样例。 |
+
+证据接口保留 `sourceRecord`。可唯一定位后端原始日志时，事件还给出 `rawLog.logId` 和从 1 开始的 `rawLog.lineNumber`，可按 `offset=lineNumber-1&limit=1` 打开。PyTorch 的 Runner 清理记录用完整 Runner ID、对应消息类型及同一个百分之一秒时间段匹配 CloudScope。未取得唯一匹配的记录仍可以打开归档 trace。正常心跳需用完整 Runner ID 关联到本次 Run。
+
+## 扩展接口
+
+[扩展接口与示例](docs/extension-api.md) 给出了事件、状态、实体和关系解析器的注册方式，以及右侧与底部面板的 JavaScript 注册接口。
 
 ## HTTP API
 
@@ -35,12 +96,16 @@ npm start
 
 | 路由 | 可选查询参数 | JSON 响应 |
 | --- | --- | --- |
+| `/api/model` | `runId` | 实体类型、状态目录、关系和状态名称映射。指定运行后合并该归档注册的扩展类型。 |
 | `/api/runs` | — | `{ runs }` |
 | `/api/runs/{runId}` | — | `{ run, entities }` |
 | `/api/runs/{runId}/timeline` | `from`, `to`, `entityId` | `{ runId, startAt, endAt, tracks }`。每条轨道含 `entity`、`slices`、`events`、`transitions`。 |
 | `/api/runs/{runId}/topology` | `at` | `{ runId, at, entities, relations }`。缺省 `at` 返回全程关系，`at` 为 `null`。 |
+| `/api/runs/{runId}/dependencies` | `entityId`（必填） | `{ runId, entityId, entities, relations }`。响应保留依赖边本身的时间边界。 |
 | `/api/runs/{runId}/events` | `entityId`, `severity`, `from`, `to`, `limit`, `offset` | `{ runId, events, nextOffset }`。事件带 `evidenceUrl`。 |
-| `/api/runs/{runId}/events/{eventId}` | — | `{ runId, event, isMock, sourceRecord }`。证据可能是模拟 Kubernetes Event、Watch 记录或结构化日志。 |
+| `/api/runs/{runId}/events/{eventId}` | — | `{ runId, event, isMock, sourceRecord }`。通过 `event.evidenceKind` 识别来源，有原始日志定位时使用 `event.rawLog`。 |
+| `/api/runs/{runId}/logs` | `entityId` | `{ runId, logs }`。按实体筛选可唯一关联的归档文件。 |
+| `/api/runs/{runId}/logs/{logId}` | `offset`, `limit` | `{ runId, log, offset, lines, nextOffset }`。按行分页，默认 120 行，最多 300 行。 |
 
 - **时间范围**使用带时区的 RFC 3339，例如 `2026-12-03T02:04:38Z`。毫秒支持 1 至 3 位小数。状态变更和事件按发生时间排序，筛选窗口为 `[from, to)`。时间线用 Run 观测边界填补省略的端点，并与观测窗口求交。返回中的 `startAt`、`endAt` 是实际窗口边界。事件列表可以省略任一端点。
 - **历史拓扑**要求 `at` 位于 Run 观测窗口内，包含两个端点。只返回该时刻有效的边 `validFrom <= at < validTo`。当 `validTo: null` 时，关系尚无解除记录。选定时刻能看到已出现的 Pipeline、Job 和有效边所连接的资源。
@@ -84,7 +149,7 @@ Invoke-RestMethod "$demoOrigin$($warnings.events[0].evidenceUrl)"
 | VM 池、Runner | VM 实例 ID、lease ID、Runner ID、认领和归还事件。 |
 | 日志、Trace | 在事件上保存可解析的原始证据引用和关联 ID。Trace 可参考 [OpenTelemetry CI/CD 语义约定](https://opentelemetry.io/docs/specs/semconv/cicd/)。 |
 
-当前范围是从内存样例读取的历史排障。真实 CI 状态机、异步接入、权限、持久化、跨源时钟偏差、Trace 和大规模性能都需要用实际平台数据确认。
+当前支持模拟样例和本地真实归档回放。在线采集、权限、跨源时钟偏差和大规模查询尚未接入。
 
 ## 运维排障功能优先级
 

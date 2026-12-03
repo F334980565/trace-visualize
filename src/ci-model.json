@@ -1,0 +1,334 @@
+{
+  "version": 1,
+  "description": "CI 执行实体、状态和带生效时间的依赖关系。",
+  "entities": {
+    "Pipeline": {
+      "parents": [
+        "ExtensionJob"
+      ],
+      "children": [
+        "Stage"
+      ],
+      "role": [
+        "root",
+        "child"
+      ],
+      "lifecycle": {
+        "observed": [
+          "Queued",
+          "Running",
+          "Succeeded",
+          "Failed",
+          "Cancelled"
+        ],
+        "provisional": [
+          "Initial",
+          "Cancelling",
+          "Skipped",
+          "TimedOut"
+        ],
+        "typicalPath": [
+          "Queued",
+          "Running",
+          "terminal"
+        ],
+        "terminal": [
+          "Succeeded",
+          "Failed",
+          "Cancelled",
+          "Skipped",
+          "TimedOut"
+        ],
+        "authority": "平台 Pipeline 状态，Stage 参与聚合；归档缺少结果时不强推终态。"
+      }
+    },
+    "Stage": {
+      "parents": [
+        "Pipeline"
+      ],
+      "children": [
+        "Job",
+        "ExtensionJob"
+      ],
+      "lifecycle": {
+        "observed": [
+          "Succeeded",
+          "Failed",
+          "Skipped",
+          "Cancelled",
+          "Unknown"
+        ],
+        "provisional": [
+          "Initial",
+          "Queued",
+          "Waiting",
+          "Running",
+          "Cancelling",
+          "TimedOut"
+        ],
+        "typicalPath": [
+          "Initial",
+          "Running",
+          "terminal"
+        ],
+        "terminal": [
+          "Succeeded",
+          "Failed",
+          "Cancelled",
+          "Skipped",
+          "TimedOut"
+        ],
+        "authority": "平台 Stage 状态，Job 参与聚合。归档以快照为主，转换路径待核对。"
+      }
+    },
+    "Job": {
+      "parents": [
+        "Stage"
+      ],
+      "children": [
+        "Step"
+      ],
+      "lifecycle": {
+        "observed": [
+          "Initial",
+          "Applying",
+          "Queued",
+          "Waiting",
+          "Running",
+          "Cancelling",
+          "Succeeded",
+          "Failed",
+          "Cancelled",
+          "Skipped"
+        ],
+        "supportedByParser": [
+          "Pending",
+          "Paused",
+          "Suspended",
+          "Unselected",
+          "TimedOut"
+        ],
+        "typicalPath": [
+          "Initial",
+          "Applying",
+          "Queued",
+          "Waiting",
+          "Running",
+          "terminal"
+        ],
+        "terminal": [
+          "Succeeded",
+          "Failed",
+          "Cancelled",
+          "Skipped",
+          "Unselected",
+          "TimedOut"
+        ],
+        "authority": "平台 Job 回调或详情。Step 结果参与聚合；Job 自身收尾、超时、回调也会决定终态。"
+      }
+    },
+    "ExtensionJob": {
+      "parents": [
+        "Stage"
+      ],
+      "children": [
+        "Pipeline"
+      ],
+      "lifecycle": {
+        "sameVocabularyAs": "Job",
+        "authority": "有明确 EXPANDS_TO 关系时使用子 Pipeline 的同一时间状态。壳本身的上报单独留存；子状态未知时保留壳的观测。"
+      }
+    },
+    "Step": {
+      "parents": [
+        "Job"
+      ],
+      "children": [],
+      "lifecycle": {
+        "observed": [
+          "Initial",
+          "Pending",
+          "Running",
+          "Succeeded",
+          "Failed",
+          "Skipped"
+        ],
+        "provisional": [
+          "Cancelled",
+          "TimedOut"
+        ],
+        "typicalPath": [
+          "Initial",
+          "Pending",
+          "Running",
+          "terminal"
+        ],
+        "terminal": [
+          "Succeeded",
+          "Failed",
+          "Skipped",
+          "Cancelled",
+          "TimedOut"
+        ],
+        "authority": "平台 Step 回调。step_run_id 在 Job 内唯一，不能跨 Job 混用。"
+      }
+    },
+    "Runner": {
+      "parents": [],
+      "children": [],
+      "lifecycle": {
+        "signalsFromSource": [
+          "Registered",
+          "HeartbeatLost",
+          "Unregistered"
+        ],
+        "provisional": [
+          "Provisioning",
+          "Online",
+          "Draining",
+          "Offline"
+        ],
+        "typicalPath": [
+          "Provisioning",
+          "Registered",
+          "Online",
+          "Draining",
+          "Unregistered"
+        ],
+        "terminal": [
+          "Unregistered"
+        ],
+        "authority": "Runner 自身的注册、心跳丢失及注销事件。占用不写成 Runner 生命周期。"
+      },
+      "occupancy": {
+        "values": [
+          "Idle",
+          "Busy",
+          "Unknown"
+        ],
+        "authority": "心跳报告的状态或与 Job 的带时间绑定。空闲须有明确证据。"
+      }
+    },
+    "ResourceRequest": { "label": "资源申请" },
+    "ResourcePool": { "label": "资源池" },
+    "VirtualMachine": { "label": "池化 VM" },
+    "CloudNode": { "label": "云节点" },
+    "RunnerSet": { "label": "RunnerSet" },
+    "Cluster": { "label": "K8s 集群" },
+    "Pod": { "label": "Pod" },
+    "KubernetesNode": { "label": "K8s 节点" },
+    "Volume": { "label": "存储卷" },
+    "PVC": { "label": "PVC" },
+    "Scheduler": { "label": "调度器" }
+  },
+  "relations": {
+    "CONTAINS": {
+      "kind": "structural",
+      "meaning": "所属执行层级或资源归属。",
+      "paths": [
+        { "from": "Pipeline", "to": ["Stage", "Job", "ExtensionJob"], "direction": "forward" },
+        { "from": "Stage", "to": ["Job", "ExtensionJob"], "direction": "forward" },
+        { "from": ["Job", "ExtensionJob"], "to": "Step", "direction": "forward" },
+        { "from": "ResourcePool", "to": ["VirtualMachine", "CloudNode"], "direction": "reverse" },
+        { "from": "Cluster", "to": "KubernetesNode", "direction": "reverse" }
+      ]
+    },
+    "EXPANDS_TO": {
+      "kind": "structural",
+      "meaning": "扩展 Job 对应的子流水线。",
+      "cardinality": "一个壳执行实例至多对应一条子流水线。",
+      "paths": [{ "from": "ExtensionJob", "to": "Pipeline", "direction": "forward" }]
+    },
+    "DEPENDS_ON": {
+      "kind": "job",
+      "meaning": "来源声明的调度先决条件，边从 Job 指向其依赖的 Job。",
+      "paths": [{ "from": ["Job", "ExtensionJob"], "to": ["Job", "ExtensionJob"], "direction": "both" }]
+    },
+    "REQUIRES": {
+      "kind": "job",
+      "meaning": "来源声明的调度先决条件。",
+      "paths": [{ "from": ["Job", "ExtensionJob"], "to": ["Job", "ExtensionJob"], "direction": "both" }]
+    },
+    "RETRY_OF": {
+      "kind": "job",
+      "meaning": "边从本次重试指向原执行实例。",
+      "paths": [{ "from": ["Job", "ExtensionJob"], "to": ["Job", "ExtensionJob"], "direction": "both" }]
+    },
+    "REQUESTED": {
+      "kind": "runtime",
+      "meaning": "一次 Job 执行提出的资源申请。",
+      "paths": [{ "from": ["Job", "ExtensionJob"], "to": "ResourceRequest", "direction": "forward" }]
+    },
+    "ALLOCATED_TO": {
+      "kind": "runtime",
+      "meaning": "资源申请被分配到执行集群或资源池。",
+      "paths": [{ "from": "ResourceRequest", "to": ["Cluster", "ResourcePool"], "direction": "forward" }]
+    },
+    "LEASED": {
+      "kind": "runtime",
+      "meaning": "资源申请取得一项具体资源的租约。",
+      "paths": [{ "from": "ResourceRequest", "to": ["VirtualMachine", "CloudNode"], "direction": "forward" }]
+    },
+    "CREATED": {
+      "kind": "runtime",
+      "meaning": "资源申请创建具体 Pod。",
+      "paths": [{ "from": "ResourceRequest", "to": "Pod", "direction": "forward" }]
+    },
+    "RUNS_ON": {
+      "kind": "runtime",
+      "meaning": "有时间边界的执行资源绑定。",
+      "cardinality": "同一 Job 执行实例在同一时刻至多绑定一个 Runner。Runner 可跨时间关联多个 Job。",
+      "paths": [
+        { "from": ["Job", "ExtensionJob"], "to": ["Runner", "Pod", "VirtualMachine", "CloudNode"], "direction": "forward" },
+        { "from": "Runner", "to": ["Pod", "VirtualMachine", "CloudNode"], "direction": "forward" },
+        { "from": "Pod", "to": "KubernetesNode", "direction": "forward" }
+      ]
+    },
+    "RUNS_ON_POD": {
+      "kind": "runtime",
+      "meaning": "来源明确声明的 Pod 绑定。",
+      "paths": [{ "from": ["Runner", "Job", "ExtensionJob"], "to": "Pod", "direction": "forward" }]
+    }
+  },
+  "stateAliases": {
+    "initial": "Initial",
+    "init": "Initial",
+    "created": "Created",
+    "queued": "Queued",
+    "queue": "Queued",
+    "pending": "Pending",
+    "waiting": "Waiting",
+    "apply": "Applying",
+    "applying": "Applying",
+    "assigned": "Assigned",
+    "running": "Running",
+    "success": "Succeeded",
+    "succeeded": "Succeeded",
+    "passed": "Succeeded",
+    "error": "Failed",
+    "failure": "Failed",
+    "failed": "Failed",
+    "cancelled": "Cancelled",
+    "canceled": "Cancelled",
+    "cancelling": "Cancelling",
+    "canceling": "Cancelling",
+    "skipped": "Skipped",
+    "unselected": "Unselected",
+    "timeout": "TimedOut",
+    "timedout": "TimedOut",
+    "paused": "Paused",
+    "suspend": "Suspended",
+    "suspended": "Suspended",
+    "busy": "Busy",
+    "idle": "Idle",
+    "offline": "Offline",
+    "online": "Online",
+    "registered": "Registered",
+    "unregistered": "Unregistered",
+    "heartbeatlost": "HeartbeatLost",
+    "draining": "Draining",
+    "provisioning": "Provisioning",
+    "ready": "Ready",
+    "unknown": "Unknown"
+  }
+}

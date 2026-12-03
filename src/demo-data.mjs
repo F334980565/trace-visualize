@@ -1,3 +1,5 @@
+import {extensionJobSlices} from "./ci-model.mjs";
+
 /**
  * The fixtures contain source records in receipt order. HTTP queries and the
  * browser clients can share the same projections of event time.
@@ -38,6 +40,7 @@ function buildFixture(run, populate) {
     events.push({
       eventId, eventType, timestamp: at(seconds), ingestedAt: at(seconds + delay),
       sourceSystem, entityId, correlationId: run.runId, severity, title, detail,
+      evidenceKind: "fixture",
       rawRef: "fixture://" + run.runId + "/events/" + eventId,
       evidenceUrl: "/api/runs/" + run.runId + "/events/" + eventId,
     });
@@ -235,6 +238,10 @@ const recovered = buildFixture({
 
 const fixtures = new Map([failed, recovered].map((fixture) => [fixture.run.runId, fixture]));
 
+export function registerArchive(fixture, readLog) {
+  fixtures.set(fixture.run.runId, {...fixture, readLog});
+}
+
 function orderedRecords(records, key) {
   const byId = new Map();
   // Keep the first receipt. The fixture arrays are in ingestion order.
@@ -242,7 +249,7 @@ function orderedRecords(records, key) {
     if (!byId.has(record[key])) byId.set(record[key], record);
   }
   return [...byId.values()].sort((a, b) => a.timestamp.localeCompare(b.timestamp)
-    || a.ingestedAt.localeCompare(b.ingestedAt) || a[key].localeCompare(b[key]));
+    || (a.ingestedAt ?? "").localeCompare(b.ingestedAt ?? "") || a[key].localeCompare(b[key]));
 }
 
 function earliestObservation(fixture, entityId, transitions, events) {
@@ -271,12 +278,18 @@ function makeSlices(transitions, startAt, endAt, observedFrom) {
 }
 
 export function listRuns() {
-  return {runs: [...fixtures.values()].map(({run}) => run)};
+  const runs = [...fixtures.values()].map(({run}) => run);
+  const archives = runs.filter(run => run.kind === "archive").sort((a, b) => b.startAt.localeCompare(a.startAt));
+  return {runs: [...archives, ...runs.filter(run => run.kind !== "archive")]};
 }
 
 export function getRun(runId) {
   const fixture = fixtures.get(runId);
   return fixture ? {run: fixture.run, entities: fixture.entities} : null;
+}
+
+export function getDependencyModel(runId) {
+  return fixtures.get(runId)?.dependencyModel;
 }
 
 function timestampInWindow({timestamp}, from, to) {
@@ -290,6 +303,20 @@ function sliceInWindow(slice, from, to) {
     endAt: slice.endAt > to ? to : slice.endAt,
     open: slice.open || slice.endAt > to,
   };
+}
+
+function runnerTerminalSlice(slices, transitions, observedUntil) {
+  const terminal = transitions.at(-1);
+  if (terminal?.toState !== "Unregistered" || terminal.timestamp >= observedUntil ||
+      slices.at(-1)?.endAt > terminal.timestamp) return slices;
+  return [...slices, {
+    state: terminal.toState,
+    sourceState: terminal.sourceState,
+    startAt: terminal.timestamp,
+    endAt: observedUntil,
+    reason: "归档注销事件（持续显示至观测截止）",
+    open: true,
+  }];
 }
 
 export function getTimeline(runId, {startAt, endAt, entityId = null} = {}) {
@@ -308,7 +335,15 @@ export function getTimeline(runId, {startAt, endAt, entityId = null} = {}) {
     const entityTransitions = transitions.filter((record) => record.entityId === entity.entityId);
     const entityEvents = events.filter((record) => record.entityId === entity.entityId);
     const observedFrom = earliestObservation(fixture, entity.entityId, entityTransitions, entityEvents);
-    const slices = makeSlices(entityTransitions, bounds.startAt, bounds.endAt, observedFrom)
+    const reported = fixture.slices?.[entity.entityId] ??
+      makeSlices(entityTransitions, bounds.startAt, bounds.endAt, observedFrom);
+    let recordedSlices = reported;
+    if (entity.entityType === "ExtensionJob") {
+      recordedSlices = extensionJobSlices(fixture, entity.entityId, reported);
+    } else if (entity.entityType === "Runner" && fixture.run.kind === "archive") {
+      recordedSlices = runnerTerminalSlice(reported, entityTransitions, bounds.endAt);
+    }
+    const slices = recordedSlices
       .filter((slice) => slice.endAt > from && slice.startAt < to)
       .map((slice) => sliceInWindow(slice, from, to));
     return {
@@ -331,7 +366,7 @@ export function getTopology(runId, at = null) {
   const visible = new Set(relations.flatMap(({fromEntityId, toEntityId}) => [fromEntityId, toEntityId]));
   const initialized = new Set(fixture.transitions.filter((record) => record.timestamp <= time).map((record) => record.entityId));
   const entities = fixture.entities.filter(({entityId, entityType}) => visible.has(entityId)
-    || (initialized.has(entityId) && (entityType === "Pipeline" || entityType === "Job")));
+    || (initialized.has(entityId) && ["Pipeline", "Stage", "Job", "ExtensionJob", "Step"].includes(entityType)));
   return {runId, at: time, entities, relations};
 }
 
@@ -377,6 +412,27 @@ function mockSourceRecord(event, entity) {
 export function getEvent(runId, eventId) {
   const event = getEvents(runId)?.events.find((candidate) => candidate.eventId === eventId);
   if (!event) return null;
-  const entity = fixtures.get(runId).entities.find((candidate) => candidate.entityId === event.entityId);
+  const fixture = fixtures.get(runId);
+  if (fixture.run.kind === "archive") {
+    return {runId, event, isMock: false, sourceRecord: fixture.evidence[eventId]};
+  }
+  const entity = fixture.entities.find((candidate) => candidate.entityId === event.entityId);
   return {runId, event, isMock: true, sourceRecord: mockSourceRecord(event, entity)};
+}
+
+export function getLogs(runId, entityId = null) {
+  const logs = fixtures.get(runId)?.logs ?? [];
+  return {runId, logs: entityId === null ? logs : logs.filter(log => log.entityId === entityId)};
+}
+
+export function getLogPage(runId, logId, offset, limit) {
+  const fixture = fixtures.get(runId);
+  const log = fixture?.logs?.find(item => item.logId === logId);
+  if (!log) return null;
+  const text = fixture.readLog(logId);
+  const allLines = text ? text.split(/\r\n|[\r\n]/) : [];
+  if (allLines.at(-1) === "") allLines.pop();
+  const lines = allLines.slice(offset, offset + limit);
+  const nextOffset = offset + lines.length;
+  return {runId, log, offset, lines, nextOffset: nextOffset < allLines.length ? nextOffset : null};
 }

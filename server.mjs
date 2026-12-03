@@ -3,9 +3,15 @@ import {createServer as createHttpServer} from "node:http";
 import {extname, isAbsolute, relative, resolve, sep} from "node:path";
 import {fileURLToPath, pathToFileURL} from "node:url";
 import {ApiError, queryApi} from "./src/api.mjs";
+import {loadArchives} from "./src/archive-replay.mjs";
 
 const publicDirectory = fileURLToPath(new URL("./public/", import.meta.url));
 const demoDataModule = fileURLToPath(new URL("./src/demo-data.mjs", import.meta.url));
+const sharedSources = {
+  "/src/demo-data.mjs": demoDataModule,
+  "/src/ci-model.mjs": fileURLToPath(new URL("./src/ci-model.mjs", import.meta.url)),
+  "/src/ci-model.json": fileURLToPath(new URL("./src/ci-model.json", import.meta.url)),
+};
 const contentTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
@@ -34,11 +40,11 @@ function sendError(response, method, status, code, error, parameter) {
 }
 
 async function handleFile(response, method, pathname) {
-  const path = pathname === "/src/demo-data.mjs"
-    ? demoDataModule
+  const shared = Object.hasOwn(sharedSources, pathname);
+  const path = shared ? sharedSources[pathname]
     : resolve(publicDirectory, "." + (pathname === "/" ? "/index.html" : pathname));
   const fromPublic = relative(publicDirectory, path);
-  if (path !== demoDataModule && (!fromPublic || fromPublic === ".." || fromPublic.startsWith(".." + sep) || isAbsolute(fromPublic))) {
+  if (!shared && (!fromPublic || fromPublic === ".." || fromPublic.startsWith(".." + sep) || isAbsolute(fromPublic))) {
     return send(response, method, 404, "text/plain; charset=utf-8", "Not found.\n");
   }
   try {
@@ -96,9 +102,13 @@ if (process.argv[1] && pathToFileURL(resolve(process.argv[1])).href === import.m
     console.error("PORT must be an integer from 0 to 65535.");
     process.exitCode = 1;
   } else {
+    const archiveDirectory = process.env.TRACE_ARCHIVE_DIR ??
+      fileURLToPath(new URL("./.local/archives/", import.meta.url));
+    const archives = loadArchives(archiveDirectory);
     const server = createServer();
     server.listen(port, "127.0.0.1", () => {
       console.log("CI demo: http://127.0.0.1:" + server.address().port);
+      if (archives) console.log(`Loaded ${archives} local pipeline archives.`);
     });
   }
 }
